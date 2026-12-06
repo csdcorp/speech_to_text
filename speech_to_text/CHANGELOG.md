@@ -1,6 +1,11 @@
 # Changelog
 
 ## 7.6.0-beta.4
+* Fixes an iOS crash, `NSInternalInconsistencyException: Sending a message
+  before the FlutterEngine has been run.`, when a callback (a result, a status
+  or sound level update, or a recognizer availability change) reached
+  `invokeFlutter` after the Flutter engine had been torn down, for example
+  while the app was terminating. The callback is now dropped and logged.
 * Fixes `pauseFor` and `listenFor` running out early once the timer had
   re-armed: the remaining durations were stored in place of the requested ones
   and the elapsed time taken off them again on every re-arm, so a session
