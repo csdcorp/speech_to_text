@@ -828,7 +828,19 @@ public class SpeechToTextPlugin: NSObject, FlutterPlugin {
       os_log("invokeFlutter %{PUBLIC}@", log: pluginLog, type: .debug, method.rawValue)
     }
     DispatchQueue.main.async {
-      self.channel.invokeMethod(method.rawValue, arguments: arguments)
+      // The engine can be torn down while this plugin is still alive, for
+      // example when the app terminates or its scene disconnects. Sending on
+      // the channel after that raises NSInternalInconsistencyException
+      // ("Sending a message before the FlutterEngine has been run.").
+      do {
+        try catchExceptionAsError {
+          self.channel.invokeMethod(method.rawValue, arguments: arguments)
+        }
+      } catch {
+        os_log(
+          "Error sending %{PUBLIC}@ to Flutter: %{PUBLIC}@", log: self.pluginLog, type: .error,
+          method.rawValue, error.localizedDescription)
+      }
     }
   }
 
