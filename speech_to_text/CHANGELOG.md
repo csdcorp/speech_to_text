@@ -1,6 +1,8 @@
 # Changelog
 
 ## 7.6.0-beta.4
+* Android: reports `error_client` and ends the listening session instead of
+  crashing when the selected speech recognition service rejects binding with a `SecurityException`.
 * Fixes `pauseFor` and `listenFor` running out early once the timer had
   re-armed: the remaining durations were stored in place of the requested ones
   and the elapsed time taken off them again on every re-arm, so a session
