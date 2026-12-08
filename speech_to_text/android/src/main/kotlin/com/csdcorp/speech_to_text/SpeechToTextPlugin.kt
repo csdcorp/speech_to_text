@@ -325,8 +325,19 @@ public class SpeechToTextPlugin :
         optionallyStartBluetooth()
         setupRecognizerIntent(languageTag, partialResults, listenMode, onDevice, pauseFor, contextualPhrases )
         handler.post {
-            run {
+            try {
                 speechRecognizer?.startListening(recognizerIntent)
+            } catch (exc: SecurityException) {
+                // The selected recognition service can reject binding even after initialization succeeds.
+                Log.w(logTag, "Recognition service denied access", exc)
+                val failedRecognizer = speechRecognizer
+                speechRecognizer = null
+                try {
+                    failedRecognizer?.destroy()
+                } catch (cleanup: RuntimeException) {
+                    Log.w(logTag, "Could not destroy rejected recognizer", cleanup)
+                }
+                onError(SpeechRecognizer.ERROR_CLIENT)
             }
         }
         speechStartTime = System.currentTimeMillis()
