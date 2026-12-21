@@ -135,7 +135,6 @@ public class SpeechToTextPlugin :
     private val handler: Handler = Handler(Looper.getMainLooper())
     private val defaultLanguageTag: String = Locale.getDefault().toLanguageTag()
     private var timer: Timer? = null
-    private lateinit var timerTask: TimerTask
 
     override fun onAttachedToEngine(@NonNull flutterPluginBinding: FlutterPlugin.FlutterPluginBinding) {
 
@@ -316,6 +315,9 @@ public class SpeechToTextPlugin :
         }
         var listenMode = enumValues<ListenMode>()[listenModeIndex]
 
+        // An end-of-speech timer left over from the previous session must not
+        // end this one.
+        cancelEndOfSpeechTimer()
         resultSent = false
         createRecognizer(onDevice, listenMode, pauseFor)
         minRms = 1000.0F
@@ -440,10 +442,7 @@ public class SpeechToTextPlugin :
         debugLog("Notify status:" + status)
         channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name, status)
         if ( !isRecording ) {
-            if (timer != null) {
-                timer?.cancel()
-                timer = null
-            }
+            cancelEndOfSpeechTimer()
             val doneStatus = when( resultSent) {
                 false -> SpeechToTextStatus.doneNoResult.name
                 else -> SpeechToTextStatus.done.name
@@ -763,28 +762,35 @@ public class SpeechToTextPlugin :
     override fun onPartialResults(results: Bundle?) = updateResults(results, false)
     override fun onResults(results: Bundle?) = updateResults(results, true)
     override fun onBeginningOfSpeech() {
-        if (timer != null) {
-            timer?.cancel()
-            timer = null
-        }
+        cancelEndOfSpeechTimer()
     }
 
     override fun onEndOfSpeech() {
-        (previousPauseFor ?: 1000).also {
-            timerTask = object : TimerTask() {
-                override fun run() {
-                    timer = null
-                    handler.post {
-                        run {
-                            notifyListening(isRecording = false)
-                        }
+        // Some recognizers (e.g. the on-device recognizer on Pixel) call
+        // onEndOfSpeech more than once per utterance. Without cancelling the
+        // previous timer here, only the last one can be cancelled later, and
+        // the leaked one reports notListening while a later listen session is
+        // still recording.
+        cancelEndOfSpeechTimer()
+        val endOfSpeechTimer = Timer()
+        timer = endOfSpeechTimer
+        endOfSpeechTimer.schedule(object : TimerTask() {
+            override fun run() {
+                handler.post {
+                    // A timer that was cancelled after it fired, or replaced by
+                    // a newer one, must not end the current session.
+                    if (timer === endOfSpeechTimer) {
+                        timer = null
+                        notifyListening(isRecording = false)
                     }
                 }
             }
-            timer = Timer().apply {
-                schedule(timerTask, it.toLong())
-            }
-        }
+        }, (previousPauseFor ?: 1000).toLong())
+    }
+
+    private fun cancelEndOfSpeechTimer() {
+        timer?.cancel()
+        timer = null
     }
 
     override fun onError(errorCode: Int) {
