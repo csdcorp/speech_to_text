@@ -109,6 +109,12 @@ class SpeechToText {
   static const String notListeningStatus = 'notListening';
   static const String doneStatus = 'done';
 
+  // Opt-in capture diagnostics; these do not change isListening.
+  static const String androidSpeechReadyStatus = 'androidSpeechReady';
+  static const String androidSpeechEndpointStatus = 'androidSpeechEndpoint';
+  static const String androidSegmentStatus = 'androidSegment';
+  static const String androidAudioSourceFlowStatus = 'androidAudioSourceFlow';
+
   /// This one is kind of a faux status, it's used internally
   /// to tell the status notifier that the final result has been seen
   /// since the status notifier wants to tell the world that it is 'done'
@@ -740,6 +746,12 @@ class SpeechToText {
   void _onNotifyStatus(String status) {
     // print('status $status');
     switch (status) {
+      case androidSpeechReadyStatus:
+      case androidSpeechEndpointStatus:
+      case androidSegmentStatus:
+      case androidAudioSourceFlowStatus:
+        statusListener?.call(status);
+        return;
       case doneStatus:
         _notifiedDone = true;
         if (_latestResultType == ResultType.partial) return;

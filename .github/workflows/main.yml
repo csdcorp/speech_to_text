@@ -35,7 +35,9 @@ jobs:
         working-directory: speech_to_text_platform_interface
 
       - name: Get plugin dependencies
-        run: flutter pub get
+        run: |
+          printf 'dependency_overrides:\n  speech_to_text_platform_interface:\n    path: ../speech_to_text_platform_interface\n' > pubspec_overrides.yaml
+          flutter pub get
         working-directory: speech_to_text
 
       - name: Run plugin tests

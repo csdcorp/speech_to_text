@@ -117,6 +117,7 @@ public class SpeechToTextPlugin :
     private var bluetoothDisabled = true // final bluetooth state (combines user-defined option and permissions)
     private var resultSent: Boolean = false
     private var lastOnDevice: Boolean = false
+    private var lastSuppliedAudio: Boolean = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var recognizerIntent: Intent? = null
     private var bluetoothAdapter: android.bluetooth.BluetoothAdapter? = null
@@ -128,6 +129,11 @@ public class SpeechToTextPlugin :
     private var previousListenMode: ListenMode = ListenMode.deviceDefault
     private var previousPauseFor: Int? = null
     private var previousContextualPhrases: List<String>? = null
+    private var segmentedRequested = false
+    private var segmentedConfirmed = false
+    private var audioSource: AudioSourcePump? = null
+    private var listeningGeneration = 0L
+    private var previousSegmentedRequested = false
     private var lastFinalTime: Long = 0
     private var speechStartTime: Long = 0
     private var minRms: Float = 1000.0F
@@ -149,12 +155,24 @@ public class SpeechToTextPlugin :
     }
 
     override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
+        if (lastSuppliedAudio) {
+            closeAudioSource()
+            speechRecognizer?.destroy()
+            speechRecognizer = null
+            listeningGeneration++
+        }
         this.pluginContext = null;
         channel?.setMethodCallHandler(null)
         channel = null
     }
 
     override fun onDetachedFromActivity() {
+        if (audioSource != null) {
+            closeAudioSource()
+            speechRecognizer?.cancel()
+            notifyListening(false)
+            listeningGeneration++
+        }
         currentActivity = null
     }
 
@@ -169,6 +187,12 @@ public class SpeechToTextPlugin :
     }
 
     override fun onDetachedFromActivityForConfigChanges() {
+        if (audioSource != null) {
+            closeAudioSource()
+            speechRecognizer?.cancel()
+            notifyListening(false)
+            listeningGeneration++
+        }
         currentActivity = null
     }
 
@@ -221,7 +245,7 @@ public class SpeechToTextPlugin :
                         call.argument<Int?>("pauseFor")
                     val contextualPhrases =
                         call.argument<List<String>>("contextualPhrases")
-                    startListening(result, localeId, partialResults, listenModeIndex, onDevice, pauseFor, contextualPhrases )
+                    startListening(result, localeId, partialResults, listenModeIndex, onDevice, pauseFor, contextualPhrases, call.argument<Boolean>("androidSegmentedSession") == true, call.argument<Boolean>("androidAudioSource") == true )
                 }
                 "stop" -> stopListening(result)
                 "cancel" -> cancelListening(result)
@@ -309,13 +333,30 @@ public class SpeechToTextPlugin :
 
     private fun startListening(result: Result, languageTag: String, partialResults: Boolean,
                                listenModeIndex: Int, onDevice: Boolean, pauseFor: Int?,
-                               contextualPhrases: List<String>?) {
+                               contextualPhrases: List<String>?, segmented: Boolean, suppliedAudio: Boolean) {
         if (sdkVersionTooLow() || isNotInitialized() || isListening()) {
             result.success(false)
             return
         }
         var listenMode = enumValues<ListenMode>()[listenModeIndex]
 
+        if (suppliedAudio && (Build.VERSION.SDK_INT < 33 || !onDevice || pluginContext == null ||
+                !SpeechRecognizer.isOnDeviceRecognitionAvailable(pluginContext!!))) {
+            result.error("audio_source_unavailable", "On-device supplied audio unavailable", null)
+            return
+        }
+        closeAudioSource()
+        listeningGeneration++
+        if (suppliedAudio) {
+            audioSource = try { AudioSourcePump.create() } catch (_: Exception) {
+                result.error("audio_source_unavailable", "Could not open microphone audio source", null)
+                return
+            }
+        }
+        val requestSegmented = (segmented || suppliedAudio) && Build.VERSION.SDK_INT >= 33
+        if (segmentedRequested || requestSegmented) cancelEndOfSpeechTimer()
+        segmentedRequested = requestSegmented
+        segmentedConfirmed = false
         resultSent = false
         createRecognizer(onDevice, listenMode, pauseFor)
         minRms = 1000.0F
@@ -324,9 +365,53 @@ public class SpeechToTextPlugin :
 
         optionallyStartBluetooth()
         setupRecognizerIntent(languageTag, partialResults, listenMode, onDevice, pauseFor, contextualPhrases )
+        val sourceGeneration = listeningGeneration
+        val requestedPump = audioSource
         handler.post {
             run {
-                speechRecognizer?.startListening(recognizerIntent)
+                if (suppliedAudio && (sourceGeneration != listeningGeneration ||
+                        audioSource !== requestedPump || requestedPump == null || !listening)) {
+                    return@post
+                }
+                val pump = requestedPump
+                if (pump != null) {
+                    val intent = Intent(recognizerIntent).apply {
+                        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE, pump.readFd)
+                        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_CHANNEL_COUNT, 1)
+                        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_ENCODING, android.media.AudioFormat.ENCODING_PCM_16BIT)
+                        putExtra(RecognizerIntent.EXTRA_AUDIO_SOURCE_SAMPLING_RATE, AudioSourcePump.SAMPLE_RATE)
+                        putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_AUDIO_SOURCE)
+                    }
+                    val recognizer = speechRecognizer
+                    if (recognizer == null) {
+                        closeAudioSource()
+                        sendError("error_audio_source_unavailable")
+                        notifyListening(isRecording = false)
+                        return@post
+                    }
+                    try { recognizer.startListening(intent) } catch (_: Exception) {
+                        closeAudioSource()
+                        sendError("error_audio_source_unavailable")
+                        notifyListening(isRecording = false)
+                        return@post
+                    }
+                    pump.start(onDrained = {
+                        handler.post {
+                            if (audioSource === pump && listening) channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name, "androidAudioSourceFlow")
+                        }
+                    }, onFailure = {
+                        handler.post {
+                            if (audioSource === pump) {
+                                closeAudioSource()
+                                speechRecognizer?.cancel()
+                                sendError("error_audio_source_not_consumed")
+                                notifyListening(isRecording = false)
+                            }
+                        }
+                    })
+                } else {
+                    speechRecognizer?.startListening(recognizerIntent)
+                }
             }
         }
         speechStartTime = System.currentTimeMillis()
@@ -353,12 +438,31 @@ public class SpeechToTextPlugin :
         }
     }
 
+    private fun closeAudioSource() {
+        val source = audioSource
+        audioSource = null
+        source?.close()
+    }
+
     private fun stopListening(result: Result) {
         if (sdkVersionTooLow() || isNotInitialized() || isNotListening()) {
             result.success(false)
             return
         }
         debugLog("Stop listening")
+        if (audioSource != null) {
+            // EOF is the documented end signal for supplied-audio segmentation.
+            val stoppingGeneration = listeningGeneration
+            closeAudioSource()
+            handler.postDelayed({
+                if (listening && audioSource == null && listeningGeneration == stoppingGeneration) {
+                    speechRecognizer?.cancel()
+                    notifyListening(isRecording = false)
+                }
+            }, 2500)
+            result.success(true)
+            return
+        }
         handler.post {
             run {
                 speechRecognizer?.stopListening()
@@ -373,6 +477,7 @@ public class SpeechToTextPlugin :
     }
 
     private fun cancelListening(result: Result) {
+        closeAudioSource()
         if (sdkVersionTooLow() || isNotInitialized() || isNotListening()) {
             result.success(false)
             return
@@ -431,6 +536,7 @@ public class SpeechToTextPlugin :
     }
 
     private fun notifyListening(isRecording: Boolean ) {
+        if (!isRecording) closeAudioSource()
         if ( listening == isRecording ) return;
         listening = isRecording
         val status = when (isRecording) {
@@ -466,7 +572,7 @@ public class SpeechToTextPlugin :
         }
     }
     
-    private fun updateResults(speechBundle: Bundle?, isFinal: Boolean) {
+    private fun updateResults(speechBundle: Bundle?, isFinal: Boolean, isSegment: Boolean = false) {
         if (isDuplicateFinal( isFinal )) {
             debugLog("Discarding duplicate final")
             return
@@ -477,7 +583,7 @@ public class SpeechToTextPlugin :
             val finalResult = speechBundle.getBoolean("final_result", false)
             val resultType = if (isFinal) {
                 ResultType.finalResult
-            } else if (finalResult) {
+            } else if (finalResult || isSegment) {
                 ResultType.intermediate
             } else {
                 ResultType.partial
@@ -628,16 +734,29 @@ public class SpeechToTextPlugin :
     }
 
     private fun createRecognizer(onDevice: Boolean, listenMode: ListenMode, pauseFor: Int?) {
-        if ( null != speechRecognizer && onDevice == lastOnDevice ) {
+        val suppliedAudio = audioSource != null
+        if (null != speechRecognizer && onDevice == lastOnDevice && suppliedAudio == lastSuppliedAudio) {
             return
         }
         lastOnDevice = onDevice
+        lastSuppliedAudio = suppliedAudio
         speechRecognizer?.destroy()
         speechRecognizer = null
         handler.post {
             run {
                 debugLog("Creating recognizer")
-                if (intentLookup) {
+                if (suppliedAudio) {
+                    // Never use a general or intent-looked-up recognizer for an explicitly offline audio source.
+                    val context = pluginContext
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && context != null &&
+                        SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) {
+                        speechRecognizer = try {
+                            createOnDeviceSpeechRecognizer(context).apply {
+                                setRecognitionListener(this@SpeechToTextPlugin)
+                            }
+                        } catch (_: Exception) { null }
+                    }
+                } else if (intentLookup) {
                     speechRecognizer = createSpeechRecognizer(
                         pluginContext,
                         pluginContext?.findComponentName()
@@ -684,12 +803,13 @@ public class SpeechToTextPlugin :
                 previousRecognizerLang != languageTag ||
                 partialResults != previousPartialResults || previousListenMode != listenMode ||
                 previousPauseFor != pauseFor ||
-                previousContextualPhrases != contextualPhrases ) {
+                previousContextualPhrases != contextualPhrases || previousSegmentedRequested != segmentedRequested ) {
             previousRecognizerLang = languageTag;
             previousPartialResults = partialResults
             previousListenMode = listenMode
             previousPauseFor = pauseFor
             previousContextualPhrases = contextualPhrases
+            previousSegmentedRequested = segmentedRequested
             handler.post {
                 run {
                     recognizerIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -720,6 +840,11 @@ public class SpeechToTextPlugin :
 
                         pauseFor?.also {
                             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, it)
+                        }
+
+                        if (segmentedRequested && Build.VERSION.SDK_INT >= 33) {
+                            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, pauseFor ?: 60000)
+                            putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS)
                         }
 
                         // EXTRA_BIASING_STRINGS was added in Android 13 (API 33).
@@ -762,14 +887,20 @@ public class SpeechToTextPlugin :
 
     override fun onPartialResults(results: Bundle?) = updateResults(results, false)
     override fun onResults(results: Bundle?) = updateResults(results, true)
+    private fun cancelEndOfSpeechTimer() {
+        timer?.cancel()
+        timer = null
+    }
+
     override fun onBeginningOfSpeech() {
-        if (timer != null) {
-            timer?.cancel()
-            timer = null
-        }
+        cancelEndOfSpeechTimer()
     }
 
     override fun onEndOfSpeech() {
+        if (segmentedRequested) {
+            scheduleSegmentedEndOfSpeechTimer()
+            return
+        }
         (previousPauseFor ?: 1000).also {
             timerTask = object : TimerTask() {
                 override fun run() {
@@ -785,6 +916,43 @@ public class SpeechToTextPlugin :
                 schedule(timerTask, it.toLong())
             }
         }
+    }
+
+    private fun scheduleSegmentedEndOfSpeechTimer() {
+        cancelEndOfSpeechTimer()
+        channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name, "androidSpeechEndpoint")
+        debugLog("Segmented recognition endpoint")
+        if (segmentedConfirmed || audioSource != null) return
+        // A service may ignore the segmented request. Do not let a stale
+        // timer make a later session look finished, or wait 60 seconds for a
+        // service which already stopped listening.
+        val endpointTimer = Timer()
+        timer = endpointTimer
+        val delay = 1500L
+        endpointTimer.schedule(object : TimerTask() {
+            override fun run() {
+                handler.post {
+                    if (timer === endpointTimer) {
+                        cancelEndOfSpeechTimer()
+                        notifyListening(isRecording = false)
+                    }
+                }
+            }
+        }, delay)
+    }
+
+    override fun onSegmentResults(segmentResults: Bundle) {
+        if (!segmentedRequested || !listening) return
+        segmentedConfirmed = true
+        cancelEndOfSpeechTimer()
+        channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name, "androidSegment")
+        updateResults(segmentResults, false, true)
+    }
+
+    override fun onEndOfSegmentedSession() {
+        if (!segmentedRequested) return
+        cancelEndOfSpeechTimer()
+        notifyListening(isRecording = false)
     }
 
     override fun onError(errorCode: Int) {
@@ -849,7 +1017,11 @@ public class SpeechToTextPlugin :
         }
     }
 
-    override fun onReadyForSpeech(p0: Bundle?) {}
+    override fun onReadyForSpeech(p0: Bundle?) {
+        if (segmentedRequested && listening) {
+            channel?.invokeMethod(SpeechToTextCallbackMethods.notifyStatus.name, "androidSpeechReady")
+        }
+    }
     override fun onBufferReceived(p0: ByteArray?) {}
     override fun onEvent(p0: Int, p1: Bundle?) {}
 

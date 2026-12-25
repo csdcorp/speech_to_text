@@ -97,6 +97,27 @@ void main() {
     });
   });
   group('listen', () {
+    test(
+        'Android segmented session flag is absent by default and sent when enabled',
+        () async {
+      Map? args;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(speechToText!.channel, (call) async {
+        args = call.arguments as Map;
+        return true;
+      });
+      await speechToText!.listen();
+      expect(args!.containsKey('androidSegmentedSession'), isFalse);
+      expect(args!.containsKey('androidAudioSource'), isFalse);
+      await speechToText!
+          .listen(options: SpeechListenOptions(androidSegmentedSession: true));
+      expect(args!['androidSegmentedSession'], isTrue);
+      expect(args!.containsKey('androidAudioSource'), isFalse);
+      await speechToText!.listen(options: SpeechListenOptions(
+          androidAudioSource: true, onDevice: true));
+      expect(args!['androidAudioSource'], isTrue);
+      expect(args!['onDevice'], isTrue);
+    });
     test('true if platform reports true', () async {
       expect(await speechToText?.listen(), isTrue);
     });
@@ -174,7 +195,8 @@ void main() {
       expect(await speechToText?.listen(), isTrue);
       expect(channelHandler.preserveExistingAudioSession, isTrue);
     });
-    test('passes preserveExistingAudioSession as false when explicitly disabled',
+    test(
+        'passes preserveExistingAudioSession as false when explicitly disabled',
         () async {
       expect(
           await speechToText?.listen(

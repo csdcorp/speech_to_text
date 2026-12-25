@@ -141,6 +141,12 @@ class MethodChannelSpeechToText extends SpeechToTextPlatform {
     // with older platform_interface versions).
     listenParams["preserveExistingAudioSession"] =
         options?.preserveExistingAudioSession ?? true;
+    if (options?.androidAudioSource == true) {
+      listenParams["androidAudioSource"] = true;
+    }
+    if (options?.androidSegmentedSession == true) {
+      listenParams["androidSegmentedSession"] = true;
+    }
     return await _channel.invokeMethod<bool>('listen', listenParams) ?? false;
   }
 

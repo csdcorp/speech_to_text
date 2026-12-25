@@ -68,6 +68,8 @@ class SpeechListenOptions {
   final String? localeId;
   final List<String>? contextualPhrases;
   final bool preserveExistingAudioSession;
+  final bool androidSegmentedSession;
+  final bool androidAudioSource;
 
   SpeechListenOptions({
     /// If true the listen session will automatically be canceled on a permanent error.
@@ -160,6 +162,14 @@ class SpeechListenOptions {
     /// force deactivation of another subsystem's audio session at
     /// recognition end.
     this.preserveExistingAudioSession = true,
+
+    /// Request Android 13+ segmented recognition. Optional: service may ignore it.
+    /// Does not change recognition behavior on other platforms.
+    this.androidSegmentedSession = false,
+
+    /// Experimental Android 13+ microphone PCM source; only for on-device recognition.
+    this.androidAudioSource = false,
+
   });
 
   SpeechListenOptions copyWith({
@@ -175,6 +185,8 @@ class SpeechListenOptions {
     String? localeId,
     List<String>? contextualPhrases,
     bool? preserveExistingAudioSession,
+    bool? androidSegmentedSession,
+    bool? androidAudioSource,
   }) {
     return SpeechListenOptions(
         cancelOnError: cancelOnError ?? this.cancelOnError,
@@ -189,7 +201,10 @@ class SpeechListenOptions {
         localeId: localeId ?? this.localeId,
         contextualPhrases: contextualPhrases ?? this.contextualPhrases,
         preserveExistingAudioSession:
-            preserveExistingAudioSession ?? this.preserveExistingAudioSession);
+            preserveExistingAudioSession ?? this.preserveExistingAudioSession,
+        androidSegmentedSession:
+            androidSegmentedSession ?? this.androidSegmentedSession,
+        androidAudioSource: androidAudioSource ?? this.androidAudioSource);
   }
 }
 
