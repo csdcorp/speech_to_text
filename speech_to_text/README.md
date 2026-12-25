@@ -376,6 +376,63 @@ Voice assistant style interaction is possibly better handled by integrating with
 the device rather than building out a separate capability. Text dictation is available through the keyboard for standard
 text input controls though there are other uses of dictation that are not currently well supported.
 
+### Experimental extended listening (Android and desktop Chromium)
+
+Platform recognizers control endpointing and may still disconnect. The following
+opt-in options request a different input path; they do **not** guarantee a
+continuous or gap-free recognition session. Existing options `pauseFor` and
+`listenFor` remain app-side upper bounds, not guarantees of engine duration.
+
+On Android 13+ (API 33), `androidSegmentedSession` requests segmented results.
+`androidAudioSource` additionally supplies a live microphone PCM stream through
+`RecognizerIntent.EXTRA_AUDIO_SOURCE` and implies segmented mode. This mode
+requires `onDevice: true`, microphone permission, a compatible installed
+recognizer and language model. It fails rather than using a network recognizer
+if the on-device source cannot be opened. Audio is not persisted by the plugin.
+
+```dart
+await speech.listen(
+  onResult: onResult,
+  listenOptions: SpeechListenOptions(
+    onDevice: true,
+    partialResults: true,
+    listenMode: ListenMode.dictation,
+    pauseFor: const Duration(seconds: 60),
+    androidSegmentedSession: true,
+    androidAudioSource: true,
+  ),
+);
+```
+
+On recent desktop Chromium (experimental guard: Chrome 150+, secure context),
+`webAudioSource` requests a microphone `MediaStreamTrack` and passes it directly
+to `SpeechRecognition.start(track)`. Microphone permission and explicit user
+consent are required; the browser speech provider may process audio online.
+The option rejects `onDevice: true` rather than silently sending offline-only
+audio to a network engine. Mobile Chromium and other browsers should use the
+standard web implementation. No iOS/macOS native code changes are required.
+
+```dart
+await speech.listen(
+  onResult: onResult,
+  listenOptions: SpeechListenOptions(
+    partialResults: true,
+    onDevice: false,
+    pauseFor: const Duration(seconds: 60),
+    webAudioSource: true,
+  ),
+);
+```
+
+All three new flags default to `false`. Stop/cancel and terminal failures close
+plugin-owned capture. Callers should still end listening when leaving the
+screen or app. To diagnose an experiment, `SpeechToText` exposes non-terminal
+status constants for Android ready/endpoint/segment/PCM-flow and web track
+request/audio-start/audio-end. These statuses do not change `isListening`.
+A track request or PCM flow alone does not prove that the engine recognizes
+speech; validate using a real phrase after a long silence. Preserve provisional
+results as provisional and handle recognizer errors/termination in the UI.
+
 ### Browser support for speech recognition
 
 Web browsers vary in their level of support for speech recognition. This
