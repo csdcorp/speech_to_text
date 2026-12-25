@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+* Adds opt-in Android 13+ segmented and strict on-device supplied-audio
+  recognition, and experimental supplied-track recognition on recent desktop
+  Chromium. The recognition engine can still stop; all flags default to false.
+* Adds non-terminal capture diagnostics and closes plugin-owned microphone
+  streams on stop, cancel, detachment or terminal failure.
+
 ## 7.6.0-beta.4
 * Fixes `pauseFor` and `listenFor` running out early once the timer had
   re-armed: the remaining durations were stored in place of the requested ones

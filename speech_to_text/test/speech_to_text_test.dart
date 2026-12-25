@@ -75,6 +75,26 @@ void main() {
       expect(testPlatform.listenLocale, isNull);
       expect(testPlatform.listenInvoked, true);
     });
+    test('capture diagnostics do not end a listening session', () async {
+      final statuses = <String>[];
+      await speech.initialize(onStatus: statuses.add);
+      await speech.listen();
+      testPlatform.onStatus!(SpeechToText.listeningStatus);
+      for (final status in [
+        SpeechToText.androidSpeechReadyStatus,
+        SpeechToText.androidSpeechEndpointStatus,
+        SpeechToText.androidSegmentStatus,
+        SpeechToText.androidAudioSourceFlowStatus,
+        SpeechToText.webAudioTrackRequestedStatus,
+        SpeechToText.webAudioStartedStatus,
+        SpeechToText.webAudioEndedStatus,
+      ]) {
+        testPlatform.onStatus!(status);
+        expect(speech.isListening, isTrue);
+        expect(statuses.last, status);
+      }
+      await speech.cancel();
+    });
     test('converts platformException to listenFailed', () async {
       await speech.initialize();
       testPlatform.listenException = true;

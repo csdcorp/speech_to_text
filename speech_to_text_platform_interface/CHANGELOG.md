@@ -1,4 +1,7 @@
 ## Unreleased
+- Adds `androidSegmentedSession`, `androidAudioSource`, and `webAudioSource`
+  options, all defaulting to false and preserved by `copyWith`. Android flags
+  are forwarded only when enabled.
 - New `preserveExistingAudioSession` property on `SpeechListenOptions`,
   **defaults to `true`**. When true, an existing `.playback`,
   `.playAndRecord`, or `.multiRoute` audio session that predated
