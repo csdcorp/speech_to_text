@@ -21,6 +21,14 @@ void main() {
     expect(enabled.copyWith(androidAudioSource: false).androidAudioSource,
         isFalse);
   });
+  test('web audio source is opt-in and preserved by copyWith', () {
+    expect(SpeechListenOptions().webAudioSource, isFalse);
+    final enabled = SpeechListenOptions(webAudioSource: true);
+    expect(
+        enabled.copyWith(pauseFor: const Duration(seconds: 60)).webAudioSource,
+        isTrue);
+    expect(enabled.copyWith(webAudioSource: false).webAudioSource, isFalse);
+  });
   group('constructor', () {
     test('contextualPhrases defaults to null', () {
       final options = SpeechListenOptions();

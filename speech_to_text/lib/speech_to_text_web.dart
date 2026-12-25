@@ -28,6 +28,40 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
   bool _resultSent = false;
   bool _doneSent = false;
   bool _aggregateResults = true;
+  web.MediaStream? _suppliedStream;
+  int _sourceGeneration = 0;
+  bool _usingSuppliedAudio = false;
+
+  // Restrict the experiment to recent desktop Chromium. Other engines may
+  // silently ignore an additional start() argument; never fall back to mic.
+  bool get _canSupplyAudio {
+    final ua = web.window.navigator.userAgent;
+    final version = RegExp(r'Chrome/(\d+)').firstMatch(ua)?.group(1);
+    return web.window.isSecureContext &&
+        (int.tryParse(version ?? '') ?? 0) >= 150 &&
+        !ua.contains('Android') &&
+        !ua.contains('Mobile') &&
+        !ua.contains('CrOS');
+  }
+
+  void _releaseSuppliedAudio() {
+    _sourceGeneration++;
+    final source = _suppliedStream;
+    _suppliedStream = null;
+    if (source != null) {
+      for (final track in source.getTracks().toDart) {
+        track.stop();
+      }
+    }
+  }
+
+  void _onAudioStart(web.Event event) {
+    if (_usingSuppliedAudio) onStatus?.call('webAudioStarted');
+  }
+
+  void _onAudioEnd(web.Event event) {
+    if (_usingSuppliedAudio) onStatus?.call('webAudioEnded');
+  }
 
   /// Registers this class as the default instance of [SpeechToTextPlatform].
   static void registerWith(Registrar registrar) {
@@ -64,20 +98,24 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
   /// plugins. It is off by default, usually only useful for troubleshooting issues
   /// with a particular OS version or device, fairly verbose
   @override
-  Future<bool> initialize(
-      {debugLogging = false, List<SpeechConfigOption>? options}) async {
+  Future<bool> initialize({
+    debugLogging = false,
+    List<SpeechConfigOption>? options,
+  }) async {
     if (!supported) {
       var error = SpeechRecognitionError('not supported', true);
       onError?.call(jsonEncode(error.toJson()));
       return false;
     }
+    _releaseSuppliedAudio();
     var initialized = false;
     try {
       _webSpeech = _SpeechRecognition();
 
       if (null != _webSpeech) {
-        _aggregateResults =
-            BalancedAlternates.isAggregateResultsEnabled(options);
+        _aggregateResults = BalancedAlternates.isAggregateResultsEnabled(
+          options,
+        );
 
         _webSpeech?.onerror = _onError.toJS;
 
@@ -86,6 +124,8 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
         _webSpeech?.onspeechstart = _onSpeechStart.toJS;
 
         _webSpeech?.onend = _onSpeechEnd.toJS;
+        _webSpeech?.onaudiostart = _onAudioStart.toJS;
+        _webSpeech?.onaudioend = _onAudioEnd.toJS;
 
         _webSpeech?.onnomatch = _onNoMatch.toJS;
         initialized = true;
@@ -114,7 +154,11 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
   @override
   Future<void> stop() async {
     if (null == _webSpeech) return;
-    _webSpeech!.stop();
+    try {
+      _webSpeech!.stop();
+    } finally {
+      _releaseSuppliedAudio();
+    }
   }
 
   /// Cancels the current listen for speech if active, does nothing if not.
@@ -130,7 +174,11 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
   @override
   Future<void> cancel() async {
     if (null == _webSpeech) return;
-    _webSpeech!.abort();
+    try {
+      _webSpeech!.abort();
+    } finally {
+      _releaseSuppliedAudio();
+    }
   }
 
   /// Starts a listening session for speech and converts it to text.
@@ -176,8 +224,53 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
     }
     _doneSent = false;
     _resultSent = false;
-    _webSpeech!.start();
-    return true;
+    _releaseSuppliedAudio();
+    _usingSuppliedAudio = options?.webAudioSource == true;
+    if (!_usingSuppliedAudio) {
+      _webSpeech!.start();
+      return true;
+    }
+    if (!_canSupplyAudio || options?.onDevice == true) {
+      onError?.call(
+        jsonEncode(
+          SpeechRecognitionError('web_audio_source_unsupported', true).toJson(),
+        ),
+      );
+      return false;
+    }
+    final generation = _sourceGeneration;
+    try {
+      final source = await web.window.navigator.mediaDevices
+          .getUserMedia(
+            web.MediaStreamConstraints(audio: true.toJS, video: false.toJS),
+          )
+          .toDart;
+      if (generation != _sourceGeneration) {
+        for (final track in source.getTracks().toDart) {
+          track.stop();
+        }
+        return false;
+      }
+      _suppliedStream = source;
+      final tracks = source.getAudioTracks().toDart;
+      if (tracks.length != 1 || tracks.single.readyState != 'live') {
+        throw StateError('Expected exactly one live audio track');
+      }
+      // package:web has only the zero-argument declaration. Chrome's Web
+      // Speech API supports the MediaStreamTrack overload on desktop.
+      _webSpeech!.callMethod<JSAny?>('start'.toJS, tracks.single);
+      onStatus?.call('webAudioTrackRequested');
+      return true;
+    } catch (_) {
+      if (generation != _sourceGeneration) return false;
+      _releaseSuppliedAudio();
+      onError?.call(
+        jsonEncode(
+          SpeechRecognitionError('web_audio_source_failed', true).toJson(),
+        ),
+      );
+      return false;
+    }
   }
 
   /// returns the list of speech locales available on the device.
@@ -194,6 +287,7 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
   }
 
   void _onError(web.SpeechRecognitionErrorEvent event) {
+    _releaseSuppliedAudio();
     var error = SpeechRecognitionError(event.error, false);
     onError?.call(jsonEncode(error.toJson()));
     _sendDone(_doneNoResult);
@@ -204,6 +298,7 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
   }
 
   void _onSpeechEnd(web.Event event) {
+    _releaseSuppliedAudio();
     onStatus?.call('notListening');
     _sendDone(_resultSent ? 'done' : _doneNoResult);
   }
@@ -229,12 +324,15 @@ class SpeechToTextPlugin extends SpeechToTextPlatform {
     for (var i = 0; i < results.length; i++) {
       final recognitionResult = results.item(i);
 
-      for (var altIndex = 0;
-          altIndex < (recognitionResult.length);
-          ++altIndex) {
+      for (
+        var altIndex = 0;
+        altIndex < (recognitionResult.length);
+        ++altIndex
+      ) {
         longestAlt = max(longestAlt, altIndex);
-        final web.SpeechRecognitionAlternative alt =
-            recognitionResult.item(altIndex);
+        final web.SpeechRecognitionAlternative alt = recognitionResult.item(
+          altIndex,
+        );
 
         final transcript = alt.transcript;
         final confidence = alt.confidence;

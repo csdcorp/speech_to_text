@@ -85,6 +85,9 @@ void main() {
         SpeechToText.androidSpeechEndpointStatus,
         SpeechToText.androidSegmentStatus,
         SpeechToText.androidAudioSourceFlowStatus,
+        SpeechToText.webAudioTrackRequestedStatus,
+        SpeechToText.webAudioStartedStatus,
+        SpeechToText.webAudioEndedStatus,
       ]) {
         testPlatform.onStatus!(status);
         expect(speech.isListening, isTrue);

@@ -114,6 +114,9 @@ class SpeechToText {
   static const String androidSpeechEndpointStatus = 'androidSpeechEndpoint';
   static const String androidSegmentStatus = 'androidSegment';
   static const String androidAudioSourceFlowStatus = 'androidAudioSourceFlow';
+  static const String webAudioTrackRequestedStatus = 'webAudioTrackRequested';
+  static const String webAudioStartedStatus = 'webAudioStarted';
+  static const String webAudioEndedStatus = 'webAudioEnded';
 
   /// This one is kind of a faux status, it's used internally
   /// to tell the status notifier that the final result has been seen
@@ -750,6 +753,9 @@ class SpeechToText {
       case androidSpeechEndpointStatus:
       case androidSegmentStatus:
       case androidAudioSourceFlowStatus:
+      case webAudioTrackRequestedStatus:
+      case webAudioStartedStatus:
+      case webAudioEndedStatus:
         statusListener?.call(status);
         return;
       case doneStatus:

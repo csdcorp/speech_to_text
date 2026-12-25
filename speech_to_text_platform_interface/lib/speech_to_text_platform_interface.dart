@@ -70,6 +70,7 @@ class SpeechListenOptions {
   final bool preserveExistingAudioSession;
   final bool androidSegmentedSession;
   final bool androidAudioSource;
+  final bool webAudioSource;
 
   SpeechListenOptions({
     /// If true the listen session will automatically be canceled on a permanent error.
@@ -170,6 +171,9 @@ class SpeechListenOptions {
     /// Experimental Android 13+ microphone PCM source; only for on-device recognition.
     this.androidAudioSource = false,
 
+    /// Experimental desktop Chromium supplied microphone MediaStreamTrack.
+    /// The recognition service can still end its session. No silent fallback.
+    this.webAudioSource = false,
   });
 
   SpeechListenOptions copyWith({
@@ -187,6 +191,7 @@ class SpeechListenOptions {
     bool? preserveExistingAudioSession,
     bool? androidSegmentedSession,
     bool? androidAudioSource,
+    bool? webAudioSource,
   }) {
     return SpeechListenOptions(
         cancelOnError: cancelOnError ?? this.cancelOnError,
@@ -204,7 +209,8 @@ class SpeechListenOptions {
             preserveExistingAudioSession ?? this.preserveExistingAudioSession,
         androidSegmentedSession:
             androidSegmentedSession ?? this.androidSegmentedSession,
-        androidAudioSource: androidAudioSource ?? this.androidAudioSource);
+        androidAudioSource: androidAudioSource ?? this.androidAudioSource,
+        webAudioSource: webAudioSource ?? this.webAudioSource);
   }
 }
 
