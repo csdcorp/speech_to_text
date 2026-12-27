@@ -1008,7 +1008,7 @@ private class SpeechResultAggregator {
     /// with that set of transcriptions and the new content.
     public func addResult( _ newResult: [SFTranscription], isFinal: Bool, maybeFinal: Bool ) -> SpeechResultAggregator {
         if isEmpty {
-            return SpeechResultAggregator(withTranscriptions: newResult, final: isFinal, maybeFinal:  interimFinal)
+            return SpeechResultAggregator(withTranscriptions: newResult, final: isFinal, maybeFinal: maybeFinal)
         }
         if !maybeFinal && interimFinal {
             previousTranscriptions.append(speechTranscriptions)
